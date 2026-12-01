@@ -5,12 +5,12 @@
    ============================================================ */
 import { randomBytes } from 'node:crypto'
 import {
-  auditar, camel, cargos, conflito, qualquerArea, dataISO, enumerado, escopoVagas, hojeISO, idsComFuncao, idsComPapel, inteiro, invalido, lista, listaTexto,
+  auditar, camel, cargos, conflito, qualquerArea, dataISO, enumerado, escopoVagas, hojeISO, idsComFuncao, idsComPapel, idsRecrutamento, inteiro, invalido, lista, listaTexto,
   naoEncontrado, notificar, ok, paginacao, pessoaPorId, pessoas, proibido, setores, texto, unidades,
-  type Ctx, type Executor, type Res, type Rota, type Usuario,
+  type Ctx, type Db, type Executor, type Res, type Rota, type Usuario,
 } from '../nucleo.js'
 import { baixarArquivo, guardarArquivo, validarUpload } from '../arquivos.js'
-import { lerNomePublico, obterPrivacidade } from '../atsLib.js'
+import { encerrarCandidaturasDaVaga, lerNomePublico, obterPrivacidade } from '../atsLib.js'
 import { lerVagaDoPdf } from '../vagaPdf.js'
 import { FUNCAO_LABEL, PAPEL_LABEL } from '../../../src/domain/permissions.js'
 import type { Papel } from '../../../src/lib/types.js'
@@ -287,6 +287,8 @@ async function criarEtapas(ex: Executor, vagaId: string, etapas: { nome: string;
 }
 
 async function inserirVaga(ex: Executor, valores: Record<string, unknown>, ids: { codigo: string; slug: string; criadoPor: string }): Promise<string> {
+  // Abertura no dia de Brasília (o default do banco, current_date, é UTC: à noite cairia no dia seguinte).
+  if (!valores.data_abertura) valores = { ...valores, data_abertura: hojeISO() }
   const cols = ['codigo', 'slug', 'criado_por', 'atualizado_por', ...Object.keys(valores)]
   const vals = [ids.codigo, ids.slug, ids.criadoPor, ids.criadoPor, ...Object.values(valores)]
   const ph = cols.map((c, i) => (COLUNAS_JSON.has(c) ? `$${i + 1}::jsonb` : `$${i + 1}`))
@@ -380,12 +382,14 @@ async function executarAcao(c: Ctx, acao: AcaoVaga, corpo: Record<string, unknow
     } else if (acao === 'encerrar') {
       await t.query("update rec_vagas set status = 'encerrada', encerrada_em = now(), motivo_encerramento = $2, versao = versao + 1, atualizado_em = now(), atualizado_por = $3 where id = $1", [v.id, motivo, u.colaboradorId])
       await evento(t, v.id, u.colaboradorId, 'encerrada', { de, para, detalhes: { motivo } })
+      await encerrarCandidaturasDaVaga(t, v.id, u.colaboradorId, 'Vaga encerrada')
       await auditar(t, u.colaboradorId, 'vaga', v.id, 'encerrar', { codigo: v.codigo })
       await avisar(t, envolvidos(v, u.colaboradorId), 'vaga_encerrada', 'Vaga encerrada', v.id, `vaga:${v.id}:encerrada`, rotuloVaga(v))
     } else if (acao === 'cancelar') {
       await t.query("update rec_vaga_aprovacoes set status = 'cancelada' where vaga_id = $1 and status = 'pendente'", [v.id])
       await t.query("update rec_vagas set status = 'cancelada', encerrada_em = now(), motivo_encerramento = $2, versao = versao + 1, atualizado_em = now(), atualizado_por = $3 where id = $1", [v.id, motivo, u.colaboradorId])
       await evento(t, v.id, u.colaboradorId, 'cancelada', { de, para, detalhes: { motivo } })
+      await encerrarCandidaturasDaVaga(t, v.id, u.colaboradorId, 'Vaga cancelada')
       await auditar(t, u.colaboradorId, 'vaga', v.id, 'cancelar', { codigo: v.codigo })
       await avisar(t, envolvidos(v, u.colaboradorId), 'vaga_cancelada', 'Vaga cancelada', v.id, `vaga:${v.id}:cancelada`, rotuloVaga(v))
     } else if (acao === 'reabrir') {
@@ -603,7 +607,11 @@ async function montarPainel(c: Ctx): Promise<Record<string, unknown>> {
 
 /* ---------- processamento de alertas e publicação agendada ---------- */
 async function processarAlertas(c: Ctx): Promise<Res> {
-  const { db, agora } = c
+  return ok(await rotinaAlertasVagas(c.db, c.agora))
+}
+
+/** Publicação agendada + alertas de prazo/aprovação. Roda no cron diário e quando a gestão abre o painel de vagas. */
+export async function rotinaAlertasVagas(db: Db, agora: Date): Promise<{ notificacoesCriadas: number; publicadasAgendadas: string[] }> {
   const hoje = hojeISO(agora)
   const publicadas: string[] = []
   // Publicação agendada: só publica vaga JÁ aprovada e que cumpra todos os requisitos; senão avisa.
@@ -624,7 +632,7 @@ async function processarAlertas(c: Ctx): Promise<Res> {
     })
     publicadas.push(v.id)
   }
-  const rhs = await idsComPapel(db, 'rh')
+  const rhs = await idsRecrutamento(db)
   let criadas = 0
   for (const a of await calcularAlertas(db, 'true', [], hoje)) {
     const dests = a.destinatarios.length ? a.destinatarios : rhs
@@ -635,7 +643,7 @@ async function processarAlertas(c: Ctx): Promise<Res> {
       criadas++
     }
   }
-  return ok({ notificacoesCriadas: criadas, publicadasAgendadas: publicadas })
+  return { notificacoesCriadas: criadas, publicadasAgendadas: publicadas }
 }
 
 /* ---------- rotas ---------- */
@@ -656,7 +664,8 @@ export const rotas: Rota[] = [
         unidades: unidadesL.map((x) => ({ id: x.id, nome: x.nome })),
         cargos: cargosL.map((x) => ({ id: x.id, nome: x.nome, setorId: x.setorId, nivel: x.nivel ?? null })),
         pessoas: ativos.map((p) => ({ id: p.id, nome: p.nomeSocial || p.nome, setorId: p.setorId })),
-        recrutadores: ativos.filter((p) => recr.includes(p.id) || p.papel === 'rh').map((p) => ({ id: p.id, nome: p.nomeSocial || p.nome })),
+        // Recrutador(a): quem tem a função, RH ou administração (sem isso a lista fica vazia quando não há papel RH no cadastro).
+        recrutadores: ativos.filter((p) => recr.includes(p.id) || p.papel === 'rh' || p.papel === 'admin').map((p) => ({ id: p.id, nome: p.nomeSocial || p.nome })),
         canais: cfg.canais, tipos: cfg.tipos, etapasPadrao: cfg.etapas,
         aprovadores: { papeis: ['rh', 'diretoria', 'gestor', 'admin'].map((p) => ({ chave: p, nome: PAPEL_LABEL[p as Papel] })), funcoes: Object.entries(FUNCAO_LABEL).map(([chave, nome]) => ({ chave, nome })) },
         eu: { colaboradorId: u.colaboradorId, setorPadrao: u.setoresLiderados[0] ?? null, nome: org.pessoa.get(u.colaboradorId)?.nome ?? u.nome },
@@ -1066,8 +1075,9 @@ export const rotas: Rota[] = [
     metodo: 'GET', padrao: 'vagas/:id/anexos/:arquivoId', cap: [...CAP_LER],
     h: async ({ db, usuario: u, params }) => {
       const v = await carregar(db, u, params.id)
+      if (!uuid(params.arquivoId)) throw naoEncontrado('Arquivo não encontrado.')
       const dono = await db.query("select 1 from arq_arquivos where id = $1 and dono_tipo = 'vaga' and dono_id = $2", [params.arquivoId, v.id])
-      if (!uuid(params.arquivoId) || !dono.rowCount) throw naoEncontrado('Arquivo não encontrado.')
+      if (!dono.rowCount) throw naoEncontrado('Arquivo não encontrado.')
       return (await baixarArquivo(db, params.arquivoId)) ?? (() => { throw naoEncontrado('Arquivo não encontrado.') })()
     },
   },

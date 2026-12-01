@@ -5,10 +5,11 @@
    (exceto se a vaga marcou divulgar_salario), nomes de gestores,
    dados de outros candidatos ou notas internas.
    ============================================================ */
-import { auditar, conflito, enumerado, hojeISO, idsComPapel, invalido, listaTexto, naoEncontrado, notificar, novoToken, hashToken, ok, paginacao, setores, texto, email as validarEmail, type Rota } from '../nucleo.js'
+import { auditar, conflito, enumerado, hojeISO, idsRecrutamento, invalido, listaTexto, naoEncontrado, notificar, novoToken, hashToken, ok, paginacao, setores, texto, email as validarEmail, type Rota } from '../nucleo.js'
 import { baixarArquivo, guardarArquivo, validarUpload } from '../arquivos.js'
-import { concluirContratacao as _nao, criarCandidatura, modeloPreenchido, obterPrivacidade, registrarConsentimento, registrarEEnviar, variaveisCandidatura } from '../atsLib.js'
+import { concluirContratacao as _nao, criarCandidatura, encerrarPendencias, modeloPreenchido, obterPrivacidade, registrarConsentimento, registrarEEnviar, variaveisCandidatura } from '../atsLib.js'
 import { urlPortal } from '../../_lib.js'
+import { enviarEmail } from '../email.js'
 import { portalEfetivo } from '../../../src/domain/v2/portal.js'
 import { nomePublicoEtapa, ORIGENS_PUBLICAS, statusPublico, somarMeses, vagaAceitaCandidaturas } from '../../../src/domain/v2/ats.js'
 
@@ -120,7 +121,7 @@ export const rotas: Rota[] = [
     // Imagem de capa: só de vaga publicada e dentro do prazo; nunca expõe nada além da imagem.
     metodo: 'GET', padrao: 'publico/vagas/:slug/imagem', publica: true, limite: 300,
     h: async ({ db, params, agora }) => {
-      const hoje = agora.toISOString().slice(0, 10)
+      const hoje = hojeISO(agora)
       const r = await db.query(`select v.imagem_arquivo_id from rec_vagas v where v.slug = $2 and v.imagem_arquivo_id is not null and ${FILTRO_PUBLICADA}`, [hoje, params.slug])
       if (!r.rows[0]) throw naoEncontrado('Imagem não encontrada.')
       const a = await baixarArquivo(db, r.rows[0].imagem_arquivo_id)
@@ -188,11 +189,22 @@ export const rotas: Rota[] = [
           await registrarConsentimento(t, { candidatoId: c.candidatoId, candidaturaId: c.candidaturaId, finalidade: 'banco_talentos', baseLegal: 'consentimento', versao: priv.versao, concedido: true, validoAte: ate })
           await t.query(`insert into rec_talentos (candidato_id, retencao_ate) values ($1,$2) on conflict (candidato_id) do update set retencao_ate = excluded.retencao_ate`, [c.candidatoId, ate])
         }
-        const destinos = v.recrutador_id ? [v.recrutador_id] : await idsComPapel(t, 'rh')
+        const destinos = await idsRecrutamento(t, v.recrutador_id)
         for (const d of destinos) await notificar(t, { destinatarioId: d, tipo: 'candidatura_nova', titulo: 'Nova candidatura recebida', corpo: `Vaga: ${v.titulo}`, link: `/recrutamento/candidatos/${c.candidaturaId}`, chave: `cand-nova-${c.candidaturaId}` })
         await auditar(t, null, 'candidatura', c.candidaturaId, 'recebida_portal', { vagaId: v.id, origem })
-        return c
+        return { ...c, destinos }
       })
+
+      // Aviso por e-mail para a equipe (além do sininho). Fora da transação; falha aqui não afeta a candidatura.
+      try {
+        const pessoas = (await db.query("select dados->>'email' as email from app_colaboradores where id = any($1::text[]) and coalesce(dados->>'status','') <> 'encerrado'", [out.destinos])).rows
+        const corpoEquipe = `Chegou uma nova candidatura para a vaga "${v.titulo}".\n\nCandidato(a): ${nome}\n\nVeja o perfil e o currículo no portal:\n${urlPortal()}/recrutamento/candidatos/${out.candidaturaId}`
+        for (const p of pessoas) {
+          if (!p.email) continue
+          const r = await enviarEmail(p.email, `Nova candidatura — ${v.titulo}`, corpoEquipe)
+          if (r.status === 'falhou') console.error('[publico] aviso de candidatura à equipe não enviado:', r.erro)
+        }
+      } catch (e) { console.error('[publico] aviso de candidatura à equipe', e instanceof Error ? e.message : e) }
 
       // Confirmação por e-mail: o status reflete o que realmente aconteceu.
       let emailStatus = 'pendente'
@@ -257,6 +269,7 @@ export const rotas: Rota[] = [
       await db.tx(async (t) => {
         await t.query("update rec_candidaturas set status = 'desistiu', motivo_saida = 'Desistência informada pelo candidato', encerrada_em = now(), atualizado_em = now() where id = $1", [c.id])
         await t.query("insert into rec_candidatura_movs (candidatura_id, de_etapa_id, para_etapa_id, de_status, para_status, motivo) values ($1,$2,$2,'ativa','desistiu','Desistência informada pelo candidato')", [c.id, c.etapa_id])
+        await encerrarPendencias(t, [c.id])
         await auditar(t, null, 'candidatura', c.id, 'desistencia_candidato', {})
       })
       return ok()

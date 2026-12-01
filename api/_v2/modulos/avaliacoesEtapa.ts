@@ -14,7 +14,7 @@
    ============================================================ */
 import { randomBytes } from 'node:crypto'
 import {
-  auditar, conflito, enumerado, escopoVagas, hashToken, idsComPapel, invalido, lista, naoEncontrado, notificar, ok, pessoas, tem, texto,
+  auditar, conflito, enumerado, escopoVagas, hashToken, idsRecrutamento, invalido, lista, naoEncontrado, notificar, ok, pessoas, tem, texto,
   type Executor, type Res, type Rota, type Usuario,
 } from '../nucleo.js'
 import { baixarArquivo, guardarArquivo, validarUpload, type TipoArquivo } from '../arquivos.js'
@@ -198,7 +198,7 @@ async function candidaturaDoCodigo(ex: Executor, corpo: any) {
   return c as { id: string; vaga_id: string; etapa_id: string | null; status: string; vaga_titulo: string; recrutador_id: string | null }
 }
 
-const destinosDaVaga = async (ex: Executor, recrutadorId: string | null) => (recrutadorId ? [recrutadorId] : await idsComPapel(ex, 'rh'))
+const destinosDaVaga = (ex: Executor, recrutadorId: string | null) => idsRecrutamento(ex, recrutadorId)
 
 function docOut(d: any, nomes?: Map<string, string>) {
   return {
@@ -528,7 +528,7 @@ export const rotas: Rota[] = [
           [c.id, c.etapa_id, arq, observacao])
         await auditar(t, null, 'candidatura', c.id, 'documento_enviado_candidato', { documentoId: r.rows[0].id, etapaId: c.etapa_id })
         for (const d of await destinosDaVaga(t, c.recrutador_id)) {
-          await notificar(t, { destinatarioId: d, tipo: 'documento_candidato', titulo: 'Candidato enviou documento', corpo: `Vaga: ${c.vaga_titulo}`, link: `/recrutamento/candidatos/${c.id}`, chave: `cand-doc-${c.id}-${c.etapa_id}` })
+          await notificar(t, { destinatarioId: d, tipo: 'documento_candidato', titulo: 'Candidato enviou documento', corpo: `Vaga: ${c.vaga_titulo}`, link: `/recrutamento/candidatos/${c.id}`, chave: `cand-doc-${r.rows[0].id}` }) // um aviso por documento (antes só o 1º da etapa avisava)
         }
         return r.rows[0].id as string
       })

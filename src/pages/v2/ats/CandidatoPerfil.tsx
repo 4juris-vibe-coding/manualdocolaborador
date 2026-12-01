@@ -10,7 +10,7 @@ import { ContratarModal } from '@/components/v2/ats/ContratarModal'
 import { AvaliacoesCandidato } from '@/components/v2/ats/AvaliacoesCandidato'
 import { DocumentosPorEtapa } from '@/components/v2/ats/DocumentosPorEtapa'
 import { BotoesAgenda } from '@/components/v2/ats/BotoesAgenda'
-import { Linha, Secao, TEXTAREA, camposDoErro, useTitulo } from '@/components/v2/ats/comuns'
+import { Linha, Secao, TEXTAREA, avisarComunicacao, camposDoErro, useTitulo } from '@/components/v2/ats/comuns'
 import { api, executar, useApi } from '@/data/v2/api'
 import { useStore } from '@/lib/store'
 import { ROTULO_ORIGEM, ROTULO_STATUS_CANDIDATURA, ROTULO_STATUS_COMUNICACAO, ROTULO_STATUS_ENTREVISTA, ROTULO_STATUS_PROPOSTA } from '@/domain/v2/ats'
@@ -28,7 +28,7 @@ export default function CandidatoPerfil() {
   const p = d?.permissoes
 
   async function mover(corpo: Record<string, unknown>, ok: string) {
-    await executar(() => api.post(`ats/candidaturas/${candidaturaId}/mover`, { deEtapaId: d.candidatura.etapaId, ...corpo }), ok)
+    avisarComunicacao(await executar(() => api.post(`ats/candidaturas/${candidaturaId}/mover`, { deEtapaId: d.candidatura.etapaId, ...corpo }), ok))
     r.recarregar()
   }
 
@@ -198,7 +198,7 @@ function Entrevistas({ x, recarregar }: { x: any; recarregar: () => void }) {
       {novo && <AgendarModal candidaturaId={x.candidatura.id} onClose={() => setNovo(false)} onFeito={() => { setNovo(false); recarregar() }} />}
       {reg && <ResultadoModal e={reg} onClose={() => setReg(null)} onFeito={() => { setReg(null); recarregar() }} />}
       <ConfirmModal open={!!canc} onClose={() => setCanc(null)} titulo="Cancelar entrevista?" confirmar="Cancelar entrevista" texto="Os participantes serão avisados pelas notificações do sistema."
-        onConfirm={async () => { const e = canc; setCanc(null); await executar(() => api.patch(`ats/entrevistas/${e.id}`, { acao: 'cancelar', motivo: 'Cancelada pelo RH' }), 'Entrevista cancelada.'); recarregar() }} />
+        onConfirm={async () => { const e = canc; setCanc(null); avisarComunicacao(await executar(() => api.patch(`ats/entrevistas/${e.id}`, { acao: 'cancelar', motivo: 'Cancelada pelo RH' }), 'Entrevista cancelada.'), 'O candidato foi avisado do cancelamento por e-mail.'); recarregar() }} />
     </div>
   )
 }

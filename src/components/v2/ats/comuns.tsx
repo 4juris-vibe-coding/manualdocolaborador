@@ -1,6 +1,7 @@
 /* Peças compartilhadas das telas do ATS e do portal de carreiras. */
 import { useEffect, useState, type ReactNode } from 'react'
 import { ErroApi } from '@/data/v2/api'
+import { toast } from '@/components/toast'
 import { cn } from '@/lib/utils'
 
 export const TEXTAREA = 'input h-auto min-h-[92px] py-2.5 leading-relaxed resize-y'
@@ -50,3 +51,11 @@ export function Linha({ rotulo, children }: { rotulo: string; children: ReactNod
 
 /** Lê um arquivo de texto do navegador. */
 export const lerTexto = (f: File) => f.text()
+
+/** Depois de uma ação que pode mandar e-mail ao candidato: avisa a equipe quando o e-mail NÃO saiu (falhou / não configurado). */
+export function avisarComunicacao(res: unknown, enviadoMsg?: string) {
+  const c = (res as { comunicacao?: { status?: string; erro?: string } } | undefined)?.comunicacao
+  if (!c?.status) return
+  if (c.status === 'enviada') { if (enviadoMsg) toast(enviadoMsg); return }
+  toast(`O e-mail para o candidato não foi enviado${c.erro ? `: ${c.erro}` : '.'} Veja a aba Comunicação para reenviar.`, 'danger')
+}

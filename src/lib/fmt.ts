@@ -28,5 +28,6 @@ export function haQuanto(v: string | Date | null | undefined, agora = new Date()
   return d === 1 ? 'há 1 dia' : d < 60 ? `há ${d} dias` : dataBR(v)
 }
 export const diasEntre = (a: string | Date, b: string | Date) => Math.round((new Date(b).getTime() - new Date(a).getTime()) / 86400000)
-export const hojeISO = () => new Date().toISOString().slice(0, 10)
+/** Hoje no calendário local de quem usa (AAAA-MM-DD). Em UTC, a partir das 21h já seria o dia seguinte. */
+export { hojeISO } from '@/domain/datas'
 export const plural = (n: number, um: string, varios: string) => `${numero(n)} ${n === 1 ? um : varios}`

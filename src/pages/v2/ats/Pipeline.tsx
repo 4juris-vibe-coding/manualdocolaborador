@@ -5,12 +5,12 @@ import { ContratarModal } from '@/components/v2/ats/ContratarModal'
 import { Aguardar, SoComBanco, CarregandoBloco } from '@/components/v2/estados'
 import { StatusBadge } from '@/components/v2/StatusBadge'
 import { CadastroManualModal, ImportarModal, MotivoModal } from '@/components/v2/ats/ModaisCandidato'
-import { useAtraso, useTitulo } from '@/components/v2/ats/comuns'
+import { avisarComunicacao, useAtraso, useTitulo } from '@/components/v2/ats/comuns'
 import { api, executar, qs, useApi } from '@/data/v2/api'
 import { useTem } from '@/data/v2/acesso'
 import { ORIGENS, ROTULO_ORIGEM, ROTULO_STATUS_CANDIDATURA } from '@/domain/v2/ats'
 import { cn } from '@/lib/utils'
-import { numero } from '@/lib/fmt'
+import { hojeISO, numero } from '@/lib/fmt'
 import { Dropdown } from '@/components/Dropdown'
 import { BadgeStatus } from '@/components/v2/vagas/comum'
 import { EditarColunasModal, comColunaNova, hexColuna, salvarColunas, SeletorCor } from '@/components/v2/ats/ColunasKanban'
@@ -93,7 +93,8 @@ function Quadro({ vagaId, vagas, aoTrocar }: { vagaId: string; vagas: any[]; aoT
 
   // Filtros complementares aplicados sobre o que o servidor já autorizou (pretensão só chega a quem pode vê-la).
   const passa = (c: Cartao) => {
-    const dia = (c.criadoEm ?? '').slice(0, 10)
+    // Dia no calendário local (o ISO do servidor está em UTC: à noite já seria o dia seguinte).
+    const dia = c.criadoEm ? hojeISO(new Date(c.criadoEm)) : ''
     if (desde && dia < desde) return false
     if (ate && dia > ate) return false
     if (local.trim() && !`${c.cidade ?? ''} ${c.uf ?? ''}`.toLowerCase().includes(local.trim().toLowerCase())) return false
@@ -109,6 +110,7 @@ function Quadro({ vagaId, vagas, aoTrocar }: { vagaId: string; vagas: any[]; aoT
 
   async function mover(c: Cartao, corpo: Record<string, unknown>, ok = 'Candidatura atualizada.') {
     const res = await executar(() => api.post(`ats/candidaturas/${c.id}/mover`, { deEtapaId: c.etapaId, ...corpo }), ok)
+    avisarComunicacao(res)
     r.recarregar()
     return res
   }

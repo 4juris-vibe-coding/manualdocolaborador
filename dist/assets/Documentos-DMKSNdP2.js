@@ -1,0 +1,1 @@
+import{j as o}from"./index--v9AKBaC.js";import{DocumentosRepo as t}from"./Outros-nbXVCO6O.js";import"./estados-CFI6hAQW.js";import"./comum-DJBt3ks1.js";import"./StatusBadge-CU8hGYzR.js";import"./fmt-DYx2viZW.js";import"./Documentos-5PHl97RB.js";function u(){return o.jsx(t,{})}export{u as default};

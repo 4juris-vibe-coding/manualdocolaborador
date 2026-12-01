@@ -23,6 +23,8 @@ export default function Acompanhar() {
   const inicial = (loc.state as { codigo?: string } | null)?.codigo ?? sp.get('codigo') ?? ''
   const [codigo, setCodigo] = useState(inicial)
   const [res, setRes] = useState<Status | null>(null)
+  // Código da última consulta bem-sucedida: tarefas e desistência usam este, não o texto que está sendo digitado.
+  const [consultado, setConsultado] = useState('')
   const [erro, setErro] = useState('')
   const [carregando, setCarregando] = useState(false)
   const [desistir, setDesistir] = useState(false)
@@ -31,7 +33,7 @@ export default function Acompanhar() {
   async function consultar(c = codigo) {
     if (!c.trim()) { setErro('Informe o código de acompanhamento.'); return }
     setCarregando(true); setErro(''); setRes(null)
-    try { setRes(await api.post<Status>('publico/candidaturas/acompanhar', { token: c.trim() })) }
+    try { setRes(await api.post<Status>('publico/candidaturas/acompanhar', { token: c.trim() })); setConsultado(c.trim()) }
     catch (e) { setErro(e instanceof ErroApi ? e.message : 'Não foi possível consultar agora.') }
     finally { setCarregando(false) }
   }
@@ -96,7 +98,7 @@ export default function Acompanhar() {
             )}
 
             {/* Questionários e documentos da etapa atual (só o que o RH liberou para o candidato). */}
-            {!res.encerrada && <TarefasCandidato codigo={codigo.trim()} />}
+            {!res.encerrada && <TarefasCandidato codigo={consultado} />}
 
             {res.podeDesistir && <div className="text-right"><Button variant="ghost" onClick={() => setDesistir(true)}>Desistir desta candidatura</Button></div>}
           </div>
@@ -106,7 +108,7 @@ export default function Acompanhar() {
       <ConfirmModal open={desistir} onClose={() => setDesistir(false)} titulo="Desistir da candidatura?" confirmar="Sim, desistir" texto="Seu processo nesta vaga será encerrado. Para participar novamente, será preciso enviar nova candidatura."
         onConfirm={async () => {
           setDesistir(false)
-          try { await api.post('publico/candidaturas/desistir', { token: codigo.trim() }); toast('Candidatura encerrada a seu pedido.'); void consultar() }
+          try { await api.post('publico/candidaturas/desistir', { token: consultado }); toast('Candidatura encerrada a seu pedido.'); void consultar(consultado) }
           catch (e) { toast(e instanceof ErroApi ? e.message : 'Não foi possível concluir.', 'danger') }
         }} />
     </PortalLayout>

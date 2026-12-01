@@ -176,7 +176,15 @@ export default function VagaForm() {
   useEffect(() => {
     const aviso = (e: BeforeUnloadEvent) => { if (dirty.current) { e.preventDefault(); e.returnValue = '' } }
     window.addEventListener('beforeunload', aviso)
-    return () => window.removeEventListener('beforeunload', aviso)
+    // Navegação interna (menu, links): numa vaga no ar não há salvamento automático, então pergunta antes de sair.
+    const clique = (e: MouseEvent) => {
+      if (!dirty.current || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+      const a = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null
+      if (!a || a.target === '_blank' || a.origin !== window.location.origin || a.pathname === window.location.pathname) return
+      if (!window.confirm('Há alterações na vaga que ainda não foram salvas. Sair mesmo assim e perder essas alterações?')) { e.preventDefault(); e.stopPropagation() }
+    }
+    document.addEventListener('click', clique, true)
+    return () => { window.removeEventListener('beforeunload', aviso); document.removeEventListener('click', clique, true) }
   }, [])
 
   const podePublicar = !id || acoes.includes('publicar')

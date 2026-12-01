@@ -17,6 +17,8 @@ import { alertasRH } from '../../../src/domain/alertasRH.js'
 import { convidarParaDesligamento } from './pesquisas.js'
 import { processarRetencaoCandidatos } from '../lgpdRetencao.js'
 import { sincronizarDesenvolvimento } from './desenvolvimento.js'
+import { rotinaAlertasVagas } from './vagas.js'
+import { processarAlertas as alertasAts } from './ats.js'
 import type { ChecklistModelo, Colaborador, ProcessoJornada } from '../../../src/lib/types.js'
 
 type Obj = Record<string, any>
@@ -121,7 +123,11 @@ export async function rotinaDiariaRH(db: Db, agora = new Date()) {
   let retencao: { anonimizados: number } | { erro: string } = { anonimizados: 0 }
   // Falha na retenção não impede o resto da rotina; o erro volta no resultado (e no log do agendador).
   try { retencao = await processarRetencaoCandidatos(db, agora) } catch (e) { retencao = { erro: e instanceof Error ? e.message : 'falha na retenção' } }
-  return { encerramentos, alertas, desenvolvimento, retencao }
+  // Recrutamento: publicação agendada, alertas de vagas e lembretes de entrevistas/propostas/candidaturas paradas
+  // (antes só rodavam quando alguém abria o painel de vagas ou a tela de entrevistas).
+  let recrutamento: { vagas: Awaited<ReturnType<typeof rotinaAlertasVagas>>; lembretes: number } | { erro: string }
+  try { recrutamento = { vagas: await rotinaAlertasVagas(db, agora), lembretes: await alertasAts(db, agora, true) } } catch (e) { recrutamento = { erro: e instanceof Error ? e.message : 'falha nos alertas do recrutamento' } }
+  return { encerramentos, alertas, desenvolvimento, retencao, recrutamento }
 }
 
 export const rotas: Rota[] = [

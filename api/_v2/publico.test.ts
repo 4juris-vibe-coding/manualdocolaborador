@@ -57,6 +57,17 @@ describe('portal público · vagas', () => {
 })
 
 describe('portal público · candidatura', () => {
+  it('avisa a equipe da nova candidatura: recrutador da vaga ou, sem recrutador, RH e administração', async () => {
+    const avisados = async (vagaId: string) => (await m.pg.query<any>(
+      "select n.destinatario_id from ntf_notificacoes n join rec_candidaturas c on n.chave = 'cand-nova-' || c.id where c.vaga_id = $1 and n.tipo = 'candidatura_nova' order by 1", [vagaId])).rows.map((r) => r.destinatario_id)
+    const com = await criarVaga(m)
+    expect((await pub('POST', `publico/vagas/${com.slug}/candidaturas`, corpoCandidatura())).status).toBe(201)
+    expect(await avisados(com.id)).toEqual(['rec1'])
+    const sem = await criarVaga(m, { recrutador: null })
+    expect((await pub('POST', `publico/vagas/${sem.slug}/candidaturas`, corpoCandidatura())).status).toBe(201)
+    expect(await avisados(sem.id)).toEqual(['admin1', 'rh1'])
+  })
+
   it('cria candidatura real na vaga certa, aparece no ATS, guarda só o hash do token e registra consentimento', async () => {
     const v = await criarVaga(m, { perguntas: [{ id: 'q1', texto: 'Tem OAB?', tipo: 'sim_nao', obrigatoria: true }] })
     const outra = await criarVaga(m)

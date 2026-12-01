@@ -114,12 +114,15 @@ export function MotivoModal({ titulo, aberto, onClose, onConfirmar, avisarCandid
   async function ok() {
     if (!motivo.trim()) { setErro('Informe o motivo.'); return }
     setOcupado(true)
-    await onConfirmar(motivo.trim(), avisar)
-    setOcupado(false); setMotivo(''); setAvisar(false); setErro('')
+    // O aviso só vale onde a caixa aparece (ex.: reprovar); um aviso marcado antes não vaza para cancelar/desistência.
+    await onConfirmar(motivo.trim(), !!avisarCandidato && avisar)
+    limpar()
   }
+  function limpar() { setOcupado(false); setMotivo(''); setAvisar(false); setErro('') }
+  function fechar() { limpar(); onClose() }
   return (
-    <Modal open={aberto} onClose={onClose} title={titulo}
-      footer={<><Button variant="ghost" onClick={onClose}>Voltar</Button><Button variant="danger" onClick={ok} disabled={ocupado}>{ocupado ? 'Salvando…' : 'Confirmar'}</Button></>}>
+    <Modal open={aberto} onClose={fechar} title={titulo}
+      footer={<><Button variant="ghost" onClick={fechar}>Voltar</Button><Button variant="danger" onClick={ok} disabled={ocupado}>{ocupado ? 'Salvando…' : 'Confirmar'}</Button></>}>
       <Field label="Motivo" required erro={erro} htmlFor="mot-txt" hint="Fica registrado no histórico da candidatura (acesso restrito ao RH).">
         <textarea id="mot-txt" className={TEXTAREA} value={motivo} onChange={(e) => { setMotivo(e.target.value); setErro('') }} />
       </Field>

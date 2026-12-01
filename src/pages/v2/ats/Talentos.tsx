@@ -6,7 +6,7 @@ import { Aguardar, SoComBanco } from '@/components/v2/estados'
 import { Paginacao } from '@/components/v2/Paginacao'
 import { useAtraso, useTitulo } from '@/components/v2/ats/comuns'
 import { api, executar, qs, useApi } from '@/data/v2/api'
-import { dataBR, dataHoraBR } from '@/lib/fmt'
+import { dataBR, dataHoraBR, hojeISO } from '@/lib/fmt'
 import { Dropdown } from '@/components/Dropdown'
 
 export default function Talentos() {
@@ -91,7 +91,7 @@ function AdicionarAVaga({ t, onClose }: { t: any; onClose: () => void }) {
   const [enviando, setEnviando] = useState(false)
   const [feito, setFeito] = useState<{ id: string; vagaId: string; vagaTitulo: string } | null>(null)
   const abertas = (vagas.dados?.itens ?? []).filter((v) => STATUS_RECEBE.includes(v.status))
-  const autorizacaoVencida = !!t.retencaoVencida || (!!t.consentimentoAte && String(t.consentimentoAte) < new Date().toISOString().slice(0, 10))
+  const autorizacaoVencida = !!t.retencaoVencida || (!!t.consentimentoAte && String(t.consentimentoAte) < hojeISO())
   async function confirmar() {
     setEnviando(true)
     const r = await executar(() => api.post<{ id: string; vagaId: string; vagaTitulo: string }>(`ats/talentos/${t.candidatoId}/candidatar`, { vagaId }), 'Candidatura criada.')

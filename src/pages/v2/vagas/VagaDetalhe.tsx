@@ -9,7 +9,7 @@ import { AvaliacoesEtapa } from '@/components/v2/vagas/AvaliacoesEtapa'
 import { BadgePrazo, BadgePrioridade, BadgeStatus, ROTULO_ACAO, useAcaoVaga, useOpcoes, type AcaoMenu } from '@/components/v2/vagas/comum'
 import { api, executar, lerBase64, useApi } from '@/data/v2/api'
 import { ROTULO_ETAPA, ROTULO_MODALIDADE, ROTULO_MOTIVO, ROTULO_REMUNERACAO, ROTULO_TIPO } from '@/domain/v2/vagas'
-import { dataBR, dataHoraBR, haQuanto, moeda } from '@/lib/fmt'
+import { dataBR, dataHoraBR, haQuanto, hojeISO, moeda } from '@/lib/fmt'
 import { Dropdown } from '@/components/Dropdown'
 import { documentoDaVagaInterna, ModalPdfVaga } from '@/components/v2/vagas/DocumentoVaga'
 
@@ -183,7 +183,11 @@ function Divulgacao({ v, candidaturas, onPdf }: { v: D; candidaturas: number; on
   const vis = Number(v.visualizacoes ?? 0)
   const conversao = vis > 0 ? Math.round((candidaturas / vis) * 1000) / 10 : null
   const url = `${window.location.origin}/carreiras/${v.slug}`
-  const noAr = v.status === 'publicada'
+  // Publicada mas fora do prazo (inscrições encerradas ou publicação agendada): o portal não mostra a vaga.
+  const hoje = hojeISO()
+  const prazoEncerrado = v.status === 'publicada' && !!v.encerraCandidaturasEm && v.encerraCandidaturasEm < hoje
+  const aindaNaoAbriu = v.status === 'publicada' && !!v.publicarEm && v.publicarEm > hoje
+  const noAr = v.status === 'publicada' && !prazoEncerrado && !aindaNaoAbriu
   const copiar = () => navigator.clipboard?.writeText(url).then(() => toast('Link copiado. Cole onde quiser divulgar.'), () => toast('Não foi possível copiar. Selecione o link e copie manualmente.', 'danger'))
   const whatsapp = `https://wa.me/?text=${encodeURIComponent(`Vaga aberta na 4JURIS: ${v.titulo}\n${url}`)}`
   const situacao: Record<string, string> = {
@@ -197,7 +201,7 @@ function Divulgacao({ v, candidaturas, onPdf }: { v: D; candidaturas: number; on
           <div className="text-[12px] font-bold uppercase tracking-wide text-muted">Link da vaga</div>
           {noAr
             ? <code className="block text-[13px] text-ink break-all mt-0.5">{url}</code>
-            : <div className="text-[13px] text-ink-2 mt-0.5">{situacao[v.status] ?? 'O link só funciona com a vaga publicada.'}</div>}
+            : <div className="text-[13px] text-ink-2 mt-0.5">{prazoEncerrado ? `Inscrições encerradas em ${dataBR(v.encerraCandidaturasEm)}: o link mostra que a vaga não recebe mais candidaturas. Para reabrir, edite a data em "Receber candidaturas até".` : aindaNaoAbriu ? `Publicação agendada para ${dataBR(v.publicarEm)}: até lá o link não exibe a vaga.` : situacao[v.status] ?? 'O link só funciona com a vaga publicada.'}</div>}
           {(vis > 0 || candidaturas > 0) && (
             <div className="text-[12px] text-muted mt-1" title="Visualizações contam cada abertura da página pública (inclui acessos internos); é um número aproximado.">
               {vis} {vis === 1 ? 'visualização' : 'visualizações'} · {candidaturas} {candidaturas === 1 ? 'candidatura' : 'candidaturas'}{conversao !== null ? ` · conversão ${conversao.toLocaleString('pt-BR')}%` : ''}

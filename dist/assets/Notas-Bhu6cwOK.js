@@ -1,0 +1,1 @@
+import{j as t}from"./index--v9AKBaC.js";import{MinhasNotas as o}from"./Outros-nbXVCO6O.js";import"./estados-CFI6hAQW.js";import"./comum-DJBt3ks1.js";import"./StatusBadge-CU8hGYzR.js";import"./fmt-DYx2viZW.js";import"./Documentos-5PHl97RB.js";function e(){return t.jsx(o,{})}export{e as default};

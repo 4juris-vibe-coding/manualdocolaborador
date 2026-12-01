@@ -114,6 +114,29 @@ export async function criarCandidatura(ex: Executor, n: NovaCandidatura): Promis
   return { candidaturaId, candidatoId, candidatoReutilizado: reutilizado, outrasCandidaturas: outras, etapaId: primeira.id }
 }
 
+/** Candidatura saiu do processo (reprovada, desistência, vaga encerrada): entrevistas agendadas e propostas em aberto
+ *  deixam de valer, senão os lembretes ("aguardando resultado", "proposta parada") seguem cobrando a equipe. */
+export async function encerrarPendencias(ex: Executor, candidaturaIds: string[]): Promise<void> {
+  if (!candidaturaIds.length) return
+  await ex.query("update rec_entrevistas set status = 'cancelada' where candidatura_id = any($1::uuid[]) and status = 'agendada'", [candidaturaIds])
+  await ex.query("update rec_propostas set status = 'cancelada', atualizado_em = now() where candidatura_id = any($1::uuid[]) and status in ('rascunho','enviada','negociacao')", [candidaturaIds])
+}
+
+/** Vaga encerrada ou cancelada: as candidaturas ainda em andamento são encerradas (o candidato vê "Processo encerrado"
+ *  e, passado o prazo de retenção, os dados podem ser anonimizados). Devolve os ids afetados. */
+export async function encerrarCandidaturasDaVaga(ex: Executor, vagaId: string, quem: string | null, motivo: string): Promise<string[]> {
+  const r = await ex.query(
+    "update rec_candidaturas set status = 'encerrada', motivo_saida = $2, encerrada_em = now(), atualizado_em = now() where vaga_id = $1 and status = 'ativa' returning id, etapa_id",
+    [vagaId, motivo])
+  for (const c of r.rows) {
+    await ex.query("insert into rec_candidatura_movs (candidatura_id, colaborador_id, de_etapa_id, para_etapa_id, de_status, para_status, motivo) values ($1,$2,$3,$3,'ativa','encerrada',$4)",
+      [c.id, quem, c.etapa_id, motivo])
+  }
+  const ids = r.rows.map((c) => c.id as string)
+  await encerrarPendencias(ex, ids)
+  return ids
+}
+
 /** Conclui a contratação: candidatura "contratado", +1 posição preenchida e, se completou, encerra a vaga como "preenchida".
  *  Trava a candidatura e a vaga: duas contratações simultâneas na mesma vaga não passam do número de posições. */
 export async function concluirContratacao(ex: Executor, candidaturaId: string, quem: string | null): Promise<{ vagaEncerrada: boolean }> {
@@ -137,9 +160,11 @@ export async function concluirContratacao(ex: Executor, candidaturaId: string, q
   let encerrada = false
   if (preenchidas >= c.qtd_posicoes && ['publicada', 'pausada', 'aprovada'].includes(c.vaga_status)) {
     // Encerramento por preenchimento, com o mesmo registro de status que o módulo de vagas usa.
-    await ex.query(`update rec_vagas set status = 'encerrada', encerrada_em = now(), motivo_encerramento = 'preenchida', atualizado_em = now() where id = $1`, [c.vaga_id])
+    await ex.query(`update rec_vagas set status = 'encerrada', encerrada_em = now(), motivo_encerramento = 'preenchida', versao = versao + 1, atualizado_em = now() where id = $1`, [c.vaga_id])
     await ex.query("insert into rec_vaga_eventos (vaga_id, colaborador_id, tipo, de_status, para_status, detalhes) values ($1,$2,'status',$3,'encerrada',$4::jsonb)",
       [c.vaga_id, quem, c.vaga_status, JSON.stringify({ motivo: 'preenchida' })])
+    // Quem ainda estava no processo vê "Processo encerrado" (a vaga foi preenchida).
+    await encerrarCandidaturasDaVaga(ex, c.vaga_id, quem, 'Vaga preenchida')
     encerrada = true
   }
   return { vagaEncerrada: encerrada }

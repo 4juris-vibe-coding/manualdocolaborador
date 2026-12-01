@@ -4,7 +4,7 @@ import { PageHeader, Card, Badge, Button, EmptyState, Tabs, Field } from '@/comp
 import { Modal } from '@/components/Modal'
 import { Aguardar, SoComBanco } from '@/components/v2/estados'
 import { StatusBadge } from '@/components/v2/StatusBadge'
-import { TEXTAREA, useTitulo } from '@/components/v2/ats/comuns'
+import { TEXTAREA, avisarComunicacao, useTitulo } from '@/components/v2/ats/comuns'
 import { api, executar, qs, useApi } from '@/data/v2/api'
 import { useTem } from '@/data/v2/acesso'
 import { ROTULO_STATUS_ENTREVISTA } from '@/domain/v2/ats'
@@ -109,7 +109,7 @@ function Reagendar({ e, onClose, onFeito }: { e: any; onClose: () => void; onFei
   const [f, setF] = useState({ inicio: '', motivo: '' })
   return (
     <Modal open onClose={onClose} title="Reagendar entrevista" subtitle={e.candidatoNome}
-      footer={<><Button variant="ghost" onClick={onClose}>Cancelar</Button><Button disabled={!f.inicio || !f.motivo.trim()} onClick={async () => { if (await executar(() => api.patch(`ats/entrevistas/${e.id}`, { acao: 'reagendar', inicio: new Date(f.inicio).toISOString(), motivo: f.motivo }), 'Entrevista reagendada.')) onFeito() }}>Reagendar</Button></>}>
+      footer={<><Button variant="ghost" onClick={onClose}>Cancelar</Button><Button disabled={!f.inicio || !f.motivo.trim()} onClick={async () => { const x = await executar(() => api.patch(`ats/entrevistas/${e.id}`, { acao: 'reagendar', inicio: new Date(f.inicio).toISOString(), motivo: f.motivo }), 'Entrevista reagendada.'); if (x) { avisarComunicacao(x, 'O candidato recebeu o convite com o novo horário.'); onFeito() } }}>Reagendar</Button></>}>
       <Field label="Novo início" required htmlFor="rg-i"><input id="rg-i" type="datetime-local" className="input" value={f.inicio} onChange={(v) => setF({ ...f, inicio: v.target.value })} /></Field>
       <Field label="Motivo" required htmlFor="rg-m" hint="Fica no histórico de reagendamentos."><input id="rg-m" className="input" value={f.motivo} onChange={(v) => setF({ ...f, motivo: v.target.value })} /></Field>
     </Modal>

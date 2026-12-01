@@ -85,7 +85,7 @@ export function TarefasCandidato({ codigo }: { codigo: string }) {
             {dados.respondidos.map((r) => (
               <li key={r.id} className="text-[13.5px] flex items-center justify-between gap-2 flex-wrap">
                 <span className="text-ink">{r.titulo}</span>
-                <Badge tone="success">Enviado em {dataBR(String(r.enviadoEm).slice(0, 10))}</Badge>
+                <Badge tone="success">Enviado em {dataBR(r.enviadoEm)}</Badge>
               </li>
             ))}
           </ul>
@@ -316,7 +316,7 @@ function Documentos({ codigo, doc, ativa, onMudou }: { codigo: string; doc: Tare
             <li key={a.id} className="py-2.5 flex items-center justify-between gap-3 flex-wrap">
               <div className="min-w-0">
                 <div className="text-[13.5px] text-ink font-semibold truncate">{a.nome}</div>
-                <div className="text-[12px] text-muted">{a.enviadoPor === 'candidato' ? 'Enviado por você' : 'Enviado pela empresa'} · {dataBR(String(a.criadoEm).slice(0, 10))} · {kb(a.tamanho)}</div>
+                <div className="text-[12px] text-muted">{a.enviadoPor === 'candidato' ? 'Enviado por você' : 'Enviado pela empresa'} · {dataBR(a.criadoEm)} · {kb(a.tamanho)}</div>
               </div>
               <Button size="sm" variant="ghost" icon="Download" onClick={() => void baixar(codigo, a)} aria-label={`Baixar ${a.nome}`}>Baixar</Button>
             </li>

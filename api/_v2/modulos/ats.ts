@@ -6,13 +6,13 @@
    em que participa. Fora do escopo = 404 (não vaza existência).
    ============================================================ */
 import {
-  auditar, camel, conflito, dataISO, email as validarEmail, enumerado, escopoVagas, hojeISO, idsComPapel, inteiro, invalido, lista, listaTexto,
-  naoEncontrado, notificar, ok, paginacao, pessoaPorId, pessoas, proibido, texto, tem,
+  auditar, camel, conflito, dataISO, email as validarEmail, enumerado, escopoVagas, hashToken, hojeISO, idsComPapel, idsRecrutamento, inteiro, invalido, lista, listaTexto,
+  naoEncontrado, notificar, novoToken, ok, paginacao, pessoaPorId, pessoas, proibido, texto, tem,
   type Ctx, type Executor, type Res, type Rota, type Usuario, ErroHttp,
 } from '../nucleo.js'
 import { baixarArquivo, guardarArquivo, validarUpload } from '../arquivos.js'
 import {
-  concluirContratacao, criarCandidatura, garantirEtapas, garantirModeloAvaliacao, garantirTemplates, lerNomePublico, modeloPreenchido,
+  concluirContratacao, criarCandidatura, encerrarPendencias, garantirEtapas, garantirModeloAvaliacao, garantirTemplates, lerNomePublico, modeloPreenchido,
   obterPrivacidade, registrarConsentimento, registrarEEnviar, variaveisCandidatura,
 } from '../atsLib.js'
 import {
@@ -20,7 +20,7 @@ import {
 } from '../../../src/domain/v2/ats.js'
 import { CORES_ETAPA, STATUS_FINAIS, TIPOS_ETAPA, validarEtapas, type StatusVaga } from '../../../src/domain/v2/vagas.js'
 import { eventoDaEntrevista, gerarIcs, nomeArquivoIcs, ROTULO_MODALIDADE_ENTREVISTA } from '../../../src/domain/v2/agendaEntrevista.js'
-import type { AnexoEmail } from '../email.js'
+import { urlPortal, type AnexoEmail } from '../email.js'
 
 const VER: ('ats:ver' | 'ats:avaliar' | 'ats:gerenciar')[] = ['ats:ver', 'ats:avaliar', 'ats:gerenciar']
 
@@ -154,8 +154,11 @@ export async function processarAlertas(ex: Executor, agora = new Date(), forcar 
   for (const p of prop.rows) { await notificar(ex, { destinatarioId: p.criado_por, tipo: 'proposta_pendente', titulo: 'Proposta aguardando resposta', corpo: `Vaga: ${p.titulo}`, link: '/recrutamento/candidatos', chave: `prop-pend-${p.id}` }); n++ }
   const aguardando = await ex.query(
     `select c.id, v.titulo, v.recrutador_id from rec_candidaturas c join rec_vagas v on v.id = c.vaga_id join rec_vaga_etapas e on e.id = c.etapa_id
-     where c.status = 'ativa' and e.tipo = 'nova' and c.etapa_desde < $1 and v.recrutador_id is not null`, [new Date(agora.getTime() - 3 * 86400_000).toISOString()])
-  for (const c of aguardando.rows) { await notificar(ex, { destinatarioId: c.recrutador_id, tipo: 'candidato_aguardando', titulo: 'Candidatura aguardando avaliação há mais de 3 dias', corpo: `Vaga: ${c.titulo}`, link: `/recrutamento/candidatos/${c.id}`, chave: `cand-aguarda-${c.id}` }); n++ }
+     where c.status = 'ativa' and e.tipo = 'nova' and c.etapa_desde < $1`, [new Date(agora.getTime() - 3 * 86400_000).toISOString()])
+  // Sem recrutador na vaga, avisa RH e administração (antes o alerta exigia recrutador e não chegava a ninguém).
+  for (const c of aguardando.rows) {
+    for (const d of await idsRecrutamento(ex, c.recrutador_id)) { await notificar(ex, { destinatarioId: d, tipo: 'candidato_aguardando', titulo: 'Candidatura aguardando avaliação há mais de 3 dias', corpo: `Vaga: ${c.titulo}`, link: `/recrutamento/candidatos/${c.id}`, chave: `cand-aguarda-${c.id}` }); n++ }
+  }
   return n
 }
 
@@ -455,6 +458,8 @@ export const rotas: Rota[] = [
           [c.id, v.status, v.etapaId, mudouEtapa, saiu, pedido.motivo])
         await t.query('insert into rec_candidatura_movs (candidatura_id, colaborador_id, de_etapa_id, para_etapa_id, de_status, para_status, motivo) values ($1,$2,$3,$4,$5,$6,$7)',
           [c.id, usuario.colaboradorId, c.etapa_id, v.etapaId, c.status, v.status, pedido.motivo])
+        // Saiu do processo: entrevistas agendadas e propostas abertas deixam de valer.
+        if (saiu) await encerrarPendencias(t, [c.id])
         await auditar(t, usuario.colaboradorId, 'candidatura', c.id, 'movida', { deStatus: c.status, paraStatus: v.status, deEtapa: c.etapa_id, paraEtapa: v.etapaId })
         // Etapa de destino configurada para avisar o candidato por e-mail (rec_etapa_config.avisar_candidato).
         const avisoEtapa = mudouEtapa && v.status === 'ativa' && !!v.etapaId
@@ -466,8 +471,10 @@ export const rotas: Rota[] = [
       // ou automático pela etapa; `notificarCandidato: false` explícito desliga o automático. Mesmo caminho nos dois casos.
       let comunicacao: unknown = undefined
       const automatico = b.notificarCandidato !== true && b.notificarCandidato !== false && avisoEtapa
-      if (b.notificarCandidato === true || automatico) {
-        const chave = saida.status === 'reprovado' ? 'encerramento' : 'atualizacao_etapa'
+      // Só há modelo adequado para avanço (ativa/contratado) e reprovação. Desistência/cancelamento nunca recebem
+      // "avançou de etapa" (antes um aviso marcado e não limpo no modal ia como atualização de etapa).
+      const chave = saida.status === 'reprovado' ? 'encerramento' : saida.status === 'ativa' || saida.status === 'contratado' ? 'atualizacao_etapa' : null
+      if (chave && (b.notificarCandidato === true || automatico)) {
         const { vars, email, candidatoId } = await variaveisCandidatura(db, params.id)
         const modelo = await modeloPreenchido(db, chave, vars)
         const r = await registrarEEnviar(db, { candidaturaId: params.id, candidatoId, templateChave: chave, ...modelo, para: email, criadoPor: usuario.colaboradorId, enviar: true })
@@ -616,6 +623,9 @@ export const rotas: Rota[] = [
       const acao = enumerado(b.acao, 'ação', ['reagendar', 'cancelar', 'registrar'] as const)
       if (acao === 'registrar' ? !(gerenciar || participa) : !gerenciar) throw proibido()
       if (e.status === 'cancelada' && acao !== 'registrar') throw conflito('Entrevista cancelada.')
+      // O candidato já recebeu convite desta candidatura? Então precisa saber do novo horário / do cancelamento.
+      const convidado = acao !== 'registrar' && b.avisarCandidato !== false && !!(await db.query("select 1 from rec_comunicacoes where candidatura_id = $1 and template_chave = 'convite_entrevista' and status = 'enviada'", [c.id])).rowCount
+      let comunicacao: unknown = undefined
       if (acao === 'reagendar') {
         const novo = dataHora(b.inicio, 'inicio')!
         // Sem fim informado, mantém a duração original (a tela de reagendamento só pede o novo início).
@@ -627,11 +637,23 @@ export const rotas: Rota[] = [
         await db.query("update rec_entrevistas set inicio = $2, fim = $3, status = 'agendada', reagendamentos = $4::jsonb where id = $1", [e.id, novo, fim, JSON.stringify(hist)])
         for (const p of e.participantes as string[]) await notificar(db, { destinatarioId: p, tipo: 'entrevista_reagendada', titulo: 'Entrevista reagendada', corpo: `Vaga: ${c.vaga_titulo}`, link: '/recrutamento/entrevistas', chave: `ent-reag-${e.id}-${Date.parse(novo)}` })
         await auditar(db, usuario.colaboradorId, 'candidatura', c.id, 'entrevista_reagendada', { entrevistaId: e.id })
+        // Novo convite com o horário atualizado e o .ics novo.
+        if (convidado) comunicacao = await enviarConviteEntrevista(db, e.id, c.id, usuario.colaboradorId)
       } else if (acao === 'cancelar') {
         const motivo = texto(b.motivo, 'motivo', { max: 300 })
         const hist = [...(e.reagendamentos as unknown[]), { cancelada: true, motivo, por: usuario.colaboradorId, em: new Date().toISOString() }]
         await db.query("update rec_entrevistas set status = 'cancelada', reagendamentos = $2::jsonb where id = $1", [e.id, JSON.stringify(hist)])
         await auditar(db, usuario.colaboradorId, 'candidatura', c.id, 'entrevista_cancelada', { entrevistaId: e.id })
+        if (convidado) {
+          const { vars, email, candidatoId } = await variaveisCandidatura(db, c.id)
+          const assunto = `Entrevista cancelada — ${vars.vaga}`
+          const corpo = `Olá, ${vars.nome}!
+
+A entrevista marcada para ${dataEntrevistaBR(e.inicio)} sobre a vaga "${vars.vaga}" foi cancelada. Desconsidere o convite anterior; se houver um novo horário, você receberá outro convite.
+
+Equipe ${vars.empresa}`
+          comunicacao = await registrarEEnviar(db, { candidaturaId: c.id, candidatoId, templateChave: null, assunto, corpo, para: email, criadoPor: usuario.colaboradorId, enviar: true })
+        }
       } else {
         const status = enumerado(b.status, 'situação', ['realizada', 'nao_compareceu'] as const, 'realizada')
         const resultado = status === 'realizada' ? enumerado(b.resultado, 'resultado', ['aprovado', 'reprovado', 'indeciso'] as const) : null
@@ -639,7 +661,7 @@ export const rotas: Rota[] = [
           [e.id, status, resultado, texto(b.parecer, 'parecer', { max: 3000, obrigatorio: false }) || null])
         await auditar(db, usuario.colaboradorId, 'candidatura', c.id, 'entrevista_resultado', { entrevistaId: e.id, status, resultado })
       }
-      return ok()
+      return ok({ comunicacao })
     },
   },
 
@@ -795,7 +817,7 @@ export const rotas: Rota[] = [
         if (!k || k.anonimizado_em) throw naoEncontrado('Candidato não encontrado.')
         const priv = await obterPrivacidade(t)
         const ate = somarMeses(hojeISO(agora), meses)
-        const jaTem = (await t.query("select 1 from rec_consentimentos where candidato_id = $1 and finalidade = 'banco_talentos' and concedido and revogado_em is null and (valido_ate is null or valido_ate >= current_date)", [candidatoId])).rowCount
+        const jaTem = (await t.query("select 1 from rec_consentimentos where candidato_id = $1 and finalidade = 'banco_talentos' and concedido and revogado_em is null and (valido_ate is null or valido_ate >= $2::date)", [candidatoId, hojeISO(agora)])).rowCount
         if (!jaTem) {
           // Sem autorização registrada: o RH precisa declarar COMO o candidato autorizou (não é consentimento presumido).
           if (b.confirmaAutorizacao !== true) throw invalido('A inclusão no banco de talentos exige autorização específica do candidato para uso futuro.', { confirmaAutorizacao: 'Confirme a autorização' })
@@ -934,8 +956,19 @@ export const rotas: Rota[] = [
       const m = (await db.query('select m.*, k.email from rec_comunicacoes m join rec_candidatos k on k.id = m.candidato_id where m.id = $1', [params.id])).rows[0]
       if (!m) throw naoEncontrado('Mensagem não encontrada.')
       if (m.status === 'enviada') throw conflito('Esta mensagem já foi enviada.')
+      // Mesmo escopo das demais rotas da candidatura.
+      if (m.candidatura_id) await carregarCandidatura(db, m.candidatura_id, usuario)
       const { enviarEmail } = await import('../email.js')
-      const res = await enviarEmail(m.email, m.assunto, m.corpo, { contexto: 'carreiras' })
+      let corpo = m.corpo as string
+      // A confirmação guardada não tem o link (o código só existe no envio). No reenvio gera um código novo,
+      // que passa a valer no lugar do antigo, e monta o e-mail com o link de acompanhamento.
+      if (m.template_chave === 'confirmacao_candidatura' && m.candidatura_id) {
+        const token = novoToken()
+        await db.query('update rec_candidaturas set token_hash = $2 where id = $1', [m.candidatura_id, hashToken(token)])
+        const { vars } = await variaveisCandidatura(db, m.candidatura_id)
+        corpo = (await modeloPreenchido(db, 'confirmacao_candidatura', { ...vars, link_acompanhamento: `${urlPortal()}/carreiras/acompanhar?codigo=${encodeURIComponent(token)}` })).corpo
+      }
+      const res = await enviarEmail(m.email, m.assunto, corpo, { contexto: 'carreiras' })
       await db.query('update rec_comunicacoes set status = $2, erro = $3, enviada_em = case when $2 = $4 then now() else null end where id = $1', [m.id, res.status, res.erro ?? null, 'enviada'])
       await auditar(db, usuario.colaboradorId, 'comunicacao', m.id, 'reenvio', { status: res.status })
       return ok(res)
@@ -990,7 +1023,7 @@ export const rotas: Rota[] = [
       const r = await db.query(`select ${SELECT_CARTAO} from ${FROM_CARTAO} where ${where} and k.anonimizado_em is null order by c.criado_em desc limit 5000`, ps)
       const rem = tem(usuario, 'vagas:ver_remuneracao')
       const cab = ['Vaga', 'Candidato', 'E-mail', 'Cidade', 'UF', 'Etapa', 'Situação', 'Origem', 'Data da candidatura', ...(rem ? ['Pretensão'] : [])]
-      const linhas = [linhaCsv(cab), ...r.rows.map((x) => linhaCsv([x.vaga_codigo, x.nome, x.email, x.cidade, x.uf, x.etapa_nome, x.status, x.origem, new Date(x.criado_em).toISOString().slice(0, 10), ...(rem ? [x.pretensao] : [])]))]
+      const linhas = [linhaCsv(cab), ...r.rows.map((x) => linhaCsv([x.vaga_codigo, x.nome, x.email, x.cidade, x.uf, x.etapa_nome, x.status, x.origem, hojeISO(new Date(x.criado_em)), ...(rem ? [x.pretensao] : [])]))]
       await auditar(db, usuario.colaboradorId, 'candidatura', null, 'exportacao', { linhas: r.rows.length })
       return { status: 200, binario: { mime: 'text/csv; charset=utf-8', nome: 'candidaturas.csv', dados: Buffer.from('﻿' + linhas.join('\r\n'), 'utf8') } }
     },

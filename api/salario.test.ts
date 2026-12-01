@@ -79,14 +79,16 @@ describe('salário × padrão da função', () => {
   })
 
   it('cada pessoa tem o próprio valor: ajuste na ficha vira aditivo com histórico', async () => {
-    const sem = await POST(m, 'pessoas/col2/salario', c.rh1, { valor: 6500, vigenciaInicio: '2026-11-01' })
+    // Vigência no início do contrato-base (que nasce na data do teste): uma data fixa fica anterior a ele com o passar do tempo.
+    const vig = (await m.pg.query<any>("select to_char(inicio, 'YYYY-MM-DD') as d from fin_contratos where prestador_id = 'col2' order by inicio desc limit 1")).rows[0].d as string
+    const sem = await POST(m, 'pessoas/col2/salario', c.rh1, { valor: 6500, vigenciaInicio: vig })
     expect(sem.status).toBe(400) // valor já definido: motivo obrigatório
-    expect((await POST(m, 'pessoas/col2/salario', c.rh1, { valor: 6500, vigenciaInicio: '2026-11-01', motivo: 'Negociação individual' })).status).toBe(200)
+    expect((await POST(m, 'pessoas/col2/salario', c.rh1, { valor: 6500, vigenciaInicio: vig, motivo: 'Negociação individual' })).status).toBe(200)
     expect(await valorDe('col2')).toBe(6500)
     expect(await valorDe('col1')).toBe(5000) // mesma função, valor diferente
     const s = (await GET(m, 'pessoas/col2/salario', c.rh1)).json
     expect(s).toMatchObject({ cargo: { id: 'g1', valorPadrao: 5000 }, contrato: { valor: 6500 } })
-    expect(s.historico[0]).toMatchObject({ valorAnterior: 5000, valorNovo: 6500, motivo: 'Negociação individual', vigenciaInicio: '2026-11-01' })
+    expect(s.historico[0]).toMatchObject({ valorAnterior: 5000, valorNovo: 6500, motivo: 'Negociação individual', vigenciaInicio: vig })
     // O espelho lido pelas telas antigas acompanha.
     expect(Number((await m.pg.query("select dados->>'valorMensal' v from app_contratos where dados->>'colaboradorId' = 'col2'")).rows[0].v)).toBe(6500)
   })

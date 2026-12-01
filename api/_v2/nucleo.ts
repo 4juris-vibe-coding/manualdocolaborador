@@ -110,7 +110,8 @@ export const ANONIMO: Usuario = { uid: '', colaboradorId: '', nome: '', papel: '
 export const novoToken = () => randomBytes(32).toString('base64url')
 export const hashToken = (t: string) => createHash('sha256').update(t).digest('hex')
 export const sha256 = (b: Buffer) => createHash('sha256').update(b).digest('hex')
-export const hojeISO = (agora = new Date()) => agora.toISOString().slice(0, 10)
+/** "Hoje" no calendário de Brasília (AAAA-MM-DD). Em UTC, a partir das 21h o servidor já estaria no dia seguinte. */
+export const hojeISO = (agora = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(agora)
 
 export function exigir(c: Usuario, ...caps: Capacidade[]) {
   if (!caps.some((k) => c.caps.has(k))) throw proibido()
@@ -210,6 +211,11 @@ export async function idsComFuncao(ex: Executor, funcao: FuncaoAdicional): Promi
 }
 export async function idsComPapel(ex: Executor, ...papeis: Papel[]): Promise<string[]> {
   return (await ex.query("select id from app_colaboradores where dados->>'papel' = any($1) and coalesce(dados->>'status','') <> 'encerrado'", [papeis])).rows.map((r) => r.id)
+}
+
+/** Quem recebe os avisos do recrutamento quando a vaga não tem recrutador: RH e administração (sem ninguém de RH, o aviso não chegaria a ninguém). */
+export async function idsRecrutamento(ex: Executor, recrutadorId?: string | null): Promise<string[]> {
+  return recrutadorId ? [recrutadorId] : idsComPapel(ex, 'rh', 'admin')
 }
 
 /** Carrega a pessoa autenticada, suas funções e as áreas que lidera. */

@@ -67,7 +67,8 @@ describe('caixa de sugestões', () => {
   it('valida tamanhos e limita 10 por mês', () => {
     expect(st().enviarSugestao({ titulo: 'abc', descricao: 'Descrição longa o bastante para valer.', categoria: 'Outros' }).ok).toBe(false)
     expect(st().enviarSugestao({ titulo: 'Título válido', descricao: 'curta', categoria: 'Outros' }).ok).toBe(false)
-    for (let i = 0; i < 9; i++) st().enviarSugestao({ titulo: `Ideia número ${i}`, descricao: 'Descrição longa o bastante para valer.', categoria: 'Outros' })
+    // 10 envios garantem o limite qualquer que seja o mês atual (a base de exemplo pode ou não ter uma sugestão deste mês).
+    for (let i = 0; i < 10; i++) st().enviarSugestao({ titulo: `Ideia número ${i}`, descricao: 'Descrição longa o bastante para valer.', categoria: 'Outros' })
     expect(st().enviarSugestao({ titulo: 'Ideia excedente', descricao: 'Descrição longa o bastante para valer.', categoria: 'Outros' }).ok).toBe(false)
   })
 })
